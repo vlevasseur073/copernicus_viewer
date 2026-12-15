@@ -296,16 +296,11 @@ pub fn is_coordinate_variable(node: &ZarrTreeNode) -> bool {
     }
 
     let name = node.name.as_str();
-    if node.path.contains("/geometry/")
+    node.path.contains("/geometry/")
         && matches!(
             name,
             "x" | "y" | "latitude" | "longitude" | "lon" | "lat" | "columns" | "rows"
         )
-    {
-        return true;
-    }
-
-    false
 }
 
 fn should_skip_comparison_node(node: &ZarrTreeNode) -> bool {
@@ -353,10 +348,7 @@ pub fn is_data_variable(node: &ZarrTreeNode) -> bool {
         return false;
     }
     let name = node.name.as_str();
-    if name.ends_with("spatial_ref") || name.ends_with("band") {
-        return false;
-    }
-    true
+    !(name.ends_with("spatial_ref") || name.ends_with("band"))
 }
 
 fn is_unsupported_dtype(dtype: &str) -> bool {
