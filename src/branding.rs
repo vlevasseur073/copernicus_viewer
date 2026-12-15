@@ -82,7 +82,7 @@ pub fn ensure_linux_desktop_integration() {
         return;
     }
 
-    ensure_hicolor_theme(&icons_root);
+    remove_legacy_hicolor_index(&icons_root);
 
     let source = square_source();
     for size in ICON_SIZES {
@@ -122,37 +122,46 @@ pub fn ensure_linux_desktop_integration() {
         return;
     }
 
-    refresh_linux_icon_cache(&icons_root);
+    touch_icon_theme_dir(&icons_root);
     refresh_linux_desktop_database(&apps_dir);
 }
 
+/// Releases <= 0.3.0 wrote a minimal `index.theme` into the user's hicolor
+/// directory. Icon lookup uses the first `index.theme` found for a theme, so
+/// it shadowed the system hicolor theme and broke icon lookup for other
+/// applications (issue #9). Remove it, and the icon cache built from it, but
+/// only when the file is exactly the one we generated.
 #[cfg(target_os = "linux")]
-fn ensure_hicolor_theme(icons_root: &std::path::Path) {
+fn remove_legacy_hicolor_index(icons_root: &std::path::Path) {
     use std::fs;
 
     let index_path = icons_root.join("index.theme");
-    if index_path.is_file() {
+    let Ok(contents) = fs::read_to_string(&index_path) else {
+        return;
+    };
+    if !is_legacy_generated_index(&contents) {
         return;
     }
-
-    if fs::create_dir_all(icons_root).is_err() {
-        return;
+    if fs::remove_file(&index_path).is_ok() {
+        let _ = fs::remove_file(icons_root.join("icon-theme.cache"));
     }
+}
 
+/// Exact body of the `index.theme` written by releases <= 0.3.0.
+#[cfg(target_os = "linux")]
+fn legacy_generated_index() -> String {
     let directories = ICON_SIZES
         .iter()
         .map(|size| format!("{size}x{size}/apps"))
         .collect::<Vec<_>>()
         .join(",");
 
-    let theme = format!(
+    let mut body = format!(
         "[Icon Theme]\n\
          Name=Hicolor\n\
          Comment=Fallback icon theme\n\
          Directories={directories}\n\n"
     );
-
-    let mut body = theme;
     for size in ICON_SIZES {
         body.push_str(&format!(
             "[{size}x{size}/apps]\n\
@@ -160,19 +169,20 @@ fn ensure_hicolor_theme(icons_root: &std::path::Path) {
              Type=Fixed\n\n"
         ));
     }
-
-    let _ = fs::write(index_path, body);
+    body
 }
 
 #[cfg(target_os = "linux")]
-fn refresh_linux_icon_cache(icons_root: &std::path::Path) {
-    use std::process::Command;
+fn is_legacy_generated_index(contents: &str) -> bool {
+    contents == legacy_generated_index()
+}
 
-    let _ = Command::new("gtk-update-icon-cache")
-        .arg("-f")
-        .arg("-t")
-        .arg(icons_root)
-        .status();
+/// Bump the theme directory's mtime so icon lookups notice new icons, as the
+/// icon theme spec recommends, without generating a theme cache ourselves.
+#[cfg(target_os = "linux")]
+fn touch_icon_theme_dir(icons_root: &std::path::Path) {
+    let _ = std::fs::File::open(icons_root)
+        .and_then(|dir| dir.set_modified(std::time::SystemTime::now()));
 }
 
 #[cfg(target_os = "linux")]
@@ -186,3 +196,60 @@ fn refresh_linux_desktop_database(apps_dir: &std::path::Path) {
 
 #[cfg(not(target_os = "linux"))]
 pub fn ensure_linux_desktop_integration() {}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    const SYSTEM_HICOLOR_SNIPPET: &str = "[Icon Theme]\n\
+        Name=Hicolor\n\
+        Comment=Fallback icon theme\n\
+        Hidden=true\n\
+        Directories=16x16/apps,32x32/apps,scalable/apps\n";
+
+    #[test]
+    fn detects_only_the_legacy_generated_index() {
+        assert!(is_legacy_generated_index(&legacy_generated_index()));
+        assert!(!is_legacy_generated_index(SYSTEM_HICOLOR_SNIPPET));
+        let modified = legacy_generated_index().replace("Type=Fixed", "Type=Scalable");
+        assert!(!is_legacy_generated_index(&modified));
+    }
+
+    #[test]
+    fn removes_legacy_index_and_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("index.theme"), legacy_generated_index()).unwrap();
+        fs::write(dir.path().join("icon-theme.cache"), b"cache").unwrap();
+
+        remove_legacy_hicolor_index(dir.path());
+
+        assert!(!dir.path().join("index.theme").exists());
+        assert!(!dir.path().join("icon-theme.cache").exists());
+    }
+
+    #[test]
+    fn keeps_foreign_index_and_cache() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("index.theme"), SYSTEM_HICOLOR_SNIPPET).unwrap();
+        fs::write(dir.path().join("icon-theme.cache"), b"cache").unwrap();
+
+        remove_legacy_hicolor_index(dir.path());
+
+        assert_eq!(
+            fs::read_to_string(dir.path().join("index.theme")).unwrap(),
+            SYSTEM_HICOLOR_SNIPPET
+        );
+        assert!(dir.path().join("icon-theme.cache").exists());
+    }
+
+    #[test]
+    fn missing_index_is_a_no_op() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("icon-theme.cache"), b"cache").unwrap();
+
+        remove_legacy_hicolor_index(dir.path());
+
+        assert!(dir.path().join("icon-theme.cache").exists());
+    }
+}
