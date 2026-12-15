@@ -1266,6 +1266,7 @@ dependencies = [
  "egui",
  "egui_plot",
  "env_logger",
+ "flate2",
  "futures",
  "image",
  "log",
@@ -1277,12 +1278,15 @@ dependencies = [
  "serde_json",
  "tempfile",
  "thiserror 2.0.18",
+ "tiff",
  "tokio",
  "tracing",
+ "weezl",
  "zarrs",
  "zarrs_object_store",
  "zarrs_zip",
  "zip",
+ "zstd",
 ]
 
 [[package]]
@@ -5905,6 +5909,7 @@ dependencies = [
  "half",
  "quick-error",
  "weezl",
+ "zstd",
  "zune-jpeg",
 ]
 

@@ -6,6 +6,7 @@ A Rust GUI application to explore and visualize [EOPF](https://cpm.pages.eopf.co
 
 - Open EOPF Zarr stores (`.zarr` directories, `.zarr.zip` archives, or `s3://` URIs on AWS S3)
 - Open Sentinel-3 SAFE products (`.SEN3` directories) when built with the `safe` feature
+- Open **COG / GeoTIFF tree products**: a directory with a root `attrs.json` and single-band GeoTIFFs in sub-folders (`cog` feature, on by default)
 - Browse the product hierarchy (groups and variables) in a tree view
 - Inspect metadata with an xarray-inspired representation (DataTree / Group / DataArray with attributes)
 - **Product attributes** tree for root metadata (nested STAC / EOPF attributes, foldable like the hierarchy)
@@ -80,6 +81,34 @@ Without `libnetcdf-dev`, use static linking:
 
 ```bash
 cargo build --features netcdf-static
+```
+
+### COG / GeoTIFF tree products (optional `cog` feature)
+
+Many optical and thermal missions distribute Level-1/Level-2 products as a directory of
+per-band GeoTIFF or Cloud-Optimized GeoTIFF (COG) files plus product-level metadata, rather
+than as a single NetCDF or Zarr container. Examples are
+[Landsat 8/9 Collection 2](https://www.usgs.gov/landsat-missions/landsat-collection-2)
+(COGs + MTL and [STAC](https://www.usgs.gov/landsat-missions/spatiotemporal-asset-catalog-stac) metadata),
+Sentinel-2 and VENµS L2A products from the CNES/Theia MAJA processor
+([format](https://www.cesbio.cnrs.fr/maja/sentinel-2-output-format/): GeoTIFFs, a `MASKS/` folder and an XML metadata file),
+[HLS v2.0](https://www.earthdata.nasa.gov/data/projects/hls) (one COG per band) and
+the future TRISHNA mission.
+
+The `cog` Cargo feature (on by default, pure Rust: no GDAL needed) supports this family of
+layouts when the product metadata is provided as a root `attrs.json` file:
+
+- every sub-directory becomes a group and every `.tif` / `.tiff` becomes a 2-D array named after its file stem; other files (quicklook JPEGs, `.gpkg`, `.xml` sidecars) are ignored;
+- `attrs.json` is shown as the product attributes, and `product_characteristics.global_footprint` drives the coverage map;
+- values are decoded with the GeoTIFF's GDAL `SCALE` / `OFFSET` and nodata tags, falling back to `attrs.json` `quantization` (`gain` / `offset`) when a file has none; the GeoTIFF tags win when both exist;
+- plots are georeferenced from the GeoTIFF affine transform and GeoKeys (e.g. UTM x/y in metres, `EPSG:32733`);
+- tiled and stripped files are supported with ZSTD, Deflate, LZW or no compression. Only band 1 of multi-band files is shown, and only local products can be opened (not S3).
+
+Products whose metadata comes as MTL, STAC JSON or MAJA XML files instead of `attrs.json`
+(e.g. Landsat, Theia or HLS downloads) are not detected yet.
+
+```bash
+cargo run -- /path/to/product_directory
 ```
 
 ### WSL2 / Linux system packages

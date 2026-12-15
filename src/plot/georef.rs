@@ -46,7 +46,7 @@ pub fn resolve_georef(
     resolve_georef_inner(Some(storage), tree, array_path, kind, y_range, x_range)
 }
 
-/// Resolve georeferencing for any product backend (Zarr or SAFE).
+/// Resolve georeferencing for any product backend (Zarr, SAFE or COG tree).
 pub fn resolve_georef_for_product(
     product: &Product,
     tree: &ZarrTreeNode,
@@ -55,32 +55,53 @@ pub fn resolve_georef_for_product(
     y_range: &Range<u64>,
     x_range: &Range<u64>,
 ) -> Result<GeorefInfo> {
+    #[allow(unused_mut)]
+    let mut info = resolve_georef_inner(
+        product.zarr_storage(),
+        tree,
+        array_path,
+        kind,
+        y_range,
+        x_range,
+    )?;
     #[cfg(feature = "safe")]
-    {
-        let mut info = resolve_georef_inner(
-            product.zarr_storage(),
-            tree,
-            array_path,
-            kind,
-            y_range,
-            x_range,
-        )?;
-        if let Some(safe) = product.as_safe() {
-            supplement_safe_georef(safe, tree, array_path, y_range, x_range, &mut info)?;
-        }
-        Ok(info)
+    if let Some(safe) = product.as_safe() {
+        supplement_safe_georef(safe, tree, array_path, y_range, x_range, &mut info)?;
     }
-    #[cfg(not(feature = "safe"))]
-    {
-        resolve_georef_inner(
-            product.zarr_storage(),
-            tree,
-            array_path,
-            kind,
-            y_range,
-            x_range,
-        )
+    #[cfg(feature = "cog")]
+    if let Some(cog) = product.as_cog() {
+        supplement_cog_georef(cog, array_path, y_range, x_range, &mut info);
     }
+    Ok(info)
+}
+
+/// Fill projected / geographic axis coordinates from the GeoTIFF affine transform.
+#[cfg(feature = "cog")]
+fn supplement_cog_georef(
+    cog: &crate::cog::CogStore,
+    array_path: &str,
+    y_range: &Range<u64>,
+    x_range: &Range<u64>,
+    info: &mut GeorefInfo,
+) {
+    let Some(geo) = cog.georef_for(array_path, y_range, x_range) else {
+        return;
+    };
+    let unit = if geo.projected { "m" } else { "degrees" };
+    let (x_name, y_name) = if geo.projected {
+        ("x", "y")
+    } else {
+        ("longitude", "latitude")
+    };
+    if geo.crs.is_some() {
+        info.crs = geo.crs;
+    }
+    info.x_name = x_name.to_string();
+    info.y_name = y_name.to_string();
+    info.x_coords = Some(geo.x);
+    info.y_coords = Some(geo.y);
+    info.x_unit = Some(unit.to_string());
+    info.y_unit = Some(unit.to_string());
 }
 
 fn resolve_georef_inner(

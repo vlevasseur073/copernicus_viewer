@@ -2,6 +2,8 @@
 
 use std::path::{Path, PathBuf};
 
+#[cfg(feature = "cog")]
+use copernicus_viewer::cog::is_cog_product_dir;
 #[cfg(feature = "safe")]
 use copernicus_viewer::safe::is_safe_product_dir;
 use copernicus_viewer::zarr::{
@@ -28,7 +30,7 @@ pub enum BrowserItem {
         name: String,
         /// Full path or `s3://` URI to open or navigate into.
         location: String,
-        /// Whether double-click opens this entry as a product (.zarr or .SEN3).
+        /// Whether double-click opens this entry as a product (.zarr, .SEN3 or COG tree).
         zarr_product: bool,
     },
     /// Local `.zarr.zip` archive.
@@ -265,16 +267,29 @@ pub fn is_zarr_product_dir(name: &str, path: &Path) -> bool {
     name.ends_with(".zarr") || path.join(".zgroup").exists() || path.join(".zmetadata").exists()
 }
 
-/// Returns `true` when `path` is an openable product directory (Zarr or SAFE).
-#[cfg(not(feature = "safe"))]
+/// Returns `true` when `path` is an openable product directory (Zarr, SAFE or COG tree).
 pub fn is_openable_product_dir(name: &str, path: &Path) -> bool {
-    is_zarr_product_dir(name, path)
+    is_zarr_product_dir(name, path) || is_safe_dir(path) || is_cog_dir(path)
 }
 
-/// Returns `true` when `path` is an openable product directory (Zarr or SAFE).
 #[cfg(feature = "safe")]
-pub fn is_openable_product_dir(name: &str, path: &Path) -> bool {
-    is_zarr_product_dir(name, path) || is_safe_product_dir(path)
+fn is_safe_dir(path: &Path) -> bool {
+    is_safe_product_dir(path)
+}
+
+#[cfg(not(feature = "safe"))]
+fn is_safe_dir(_path: &Path) -> bool {
+    false
+}
+
+#[cfg(feature = "cog")]
+fn is_cog_dir(path: &Path) -> bool {
+    is_cog_product_dir(path)
+}
+
+#[cfg(not(feature = "cog"))]
+fn is_cog_dir(_path: &Path) -> bool {
+    false
 }
 
 /// Returns `true` when `name` is a Zarr zip archive file.

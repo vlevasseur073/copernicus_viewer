@@ -52,11 +52,17 @@ jobs:
       - name: Clippy (Zarr-only)
         run: cargo clippy --locked --all-targets --no-default-features --features dialog-portal -- -D warnings
 
+      - name: Clippy (COG only)
+        run: cargo clippy --locked --all-targets --no-default-features --features cog,dialog-portal -- -D warnings
+
       - name: Clippy (SAFE, system NetCDF)
         run: cargo clippy --locked --all-targets --features safe,dialog-portal -- -D warnings
 
       - name: Test Zarr-only build
         run: cargo test --locked --no-default-features --features dialog-portal
+
+      - name: Test COG-only build
+        run: cargo test --locked --no-default-features --features cog,dialog-portal
 
       - name: Test SAFE with system NetCDF
         run: cargo test --locked --features safe,dialog-portal

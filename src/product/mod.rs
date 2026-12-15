@@ -1,4 +1,4 @@
-//! Unified access to EOPF Zarr and Sentinel-3 SAFE products.
+//! Unified access to EOPF Zarr, Sentinel-3 SAFE and COG-tree products.
 
 mod open;
 
@@ -10,11 +10,13 @@ use zarrs::storage::ReadableListableStorage;
 
 pub use open::open_product;
 
+#[cfg(feature = "cog")]
+use crate::cog::CogStore;
 #[cfg(feature = "safe")]
 use crate::safe::SafeStore;
 use crate::zarr::{ZarrStore, tree::ZarrTree};
 
-/// An opened Copernicus product (EOPF Zarr or Sentinel-3 SAFE).
+/// An opened Copernicus product (EOPF Zarr, Sentinel-3 SAFE or COG tree).
 #[derive(Clone)]
 pub enum Product {
     /// EOPF Zarr store on disk, zip, or S3.
@@ -22,6 +24,9 @@ pub enum Product {
     /// Sentinel-3 SAFE directory mapped to EOPF-like hierarchy.
     #[cfg(feature = "safe")]
     Safe(SafeStore),
+    /// Directory tree of GeoTIFF / COG files with a root `attrs.json`.
+    #[cfg(feature = "cog")]
+    Cog(CogStore),
 }
 
 impl Product {
@@ -31,6 +36,8 @@ impl Product {
             Self::Zarr(store) => &store.root_path,
             #[cfg(feature = "safe")]
             Self::Safe(store) => &store.root_path,
+            #[cfg(feature = "cog")]
+            Self::Cog(store) => &store.root_path,
         }
     }
 
@@ -40,6 +47,8 @@ impl Product {
             Self::Zarr(store) => &store.tree,
             #[cfg(feature = "safe")]
             Self::Safe(store) => &store.tree,
+            #[cfg(feature = "cog")]
+            Self::Cog(store) => &store.tree,
         }
     }
 
@@ -49,6 +58,8 @@ impl Product {
             Self::Zarr(store) => Some(&store.storage),
             #[cfg(feature = "safe")]
             Self::Safe(_) => None,
+            #[cfg(feature = "cog")]
+            Self::Cog(_) => None,
         }
     }
 
@@ -57,7 +68,16 @@ impl Product {
     pub fn as_safe(&self) -> Option<&SafeStore> {
         match self {
             Self::Safe(store) => Some(store),
-            Self::Zarr(_) => None,
+            _ => None,
+        }
+    }
+
+    /// Underlying COG-tree store when applicable.
+    #[cfg(feature = "cog")]
+    pub fn as_cog(&self) -> Option<&CogStore> {
+        match self {
+            Self::Cog(store) => Some(store),
+            _ => None,
         }
     }
 
@@ -71,6 +91,8 @@ impl Product {
             Self::Zarr(store) => store.read_array_subset_f64(path, ranges),
             #[cfg(feature = "safe")]
             Self::Safe(store) => store.read_array_subset_f64(path, ranges),
+            #[cfg(feature = "cog")]
+            Self::Cog(store) => store.read_array_subset_f64(path, ranges),
         }
     }
 }
@@ -85,6 +107,8 @@ impl std::fmt::Debug for Product {
                     Self::Zarr(_) => "zarr",
                     #[cfg(feature = "safe")]
                     Self::Safe(_) => "safe",
+                    #[cfg(feature = "cog")]
+                    Self::Cog(_) => "cog",
                 },
             )
             .finish()

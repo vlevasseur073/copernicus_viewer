@@ -8,7 +8,8 @@
 //!
 //! # Modules
 //!
-//! - [`product`] — unified Zarr and Sentinel-3 SAFE product access
+//! - [`product`] — unified Zarr, Sentinel-3 SAFE and COG-tree product access
+//! - `cog` — directory-tree products of GeoTIFF / COG files with a root `attrs.json` (`cog` feature)
 //! - [`zarr`] — store I/O, S3 credentials, product location resolution, hierarchy tree
 //! - [`display`] — xarray-style representations, STAC attributes, statistics, footprint map
 //! - [`plot`] — async array loading, heatmaps, CF flag variables, geo-referencing
@@ -45,6 +46,8 @@
 //! examples in the repository.
 
 pub mod cdse;
+#[cfg(feature = "cog")]
+pub mod cog;
 pub mod comparison;
 pub mod display;
 pub mod plot;

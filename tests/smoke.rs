@@ -180,3 +180,98 @@ fn opens_sl_lst_safe_when_present() {
         .expect("plot lst from safe");
     assert!(matches!(loaded.plot, PlotData::Heatmap { .. }));
 }
+
+#[cfg(feature = "cog")]
+#[path = "../src/cog/fixture.rs"]
+mod cog_fixture;
+
+/// Open the miniature COG-tree fixture product (tiled ZSTD, Deflate / uncompressed strips,
+/// LZW planar-2 tiles, user-defined GeoKeys, …) and push every array through the plot pipeline.
+#[cfg(feature = "cog")]
+#[test]
+fn opens_and_plots_cog_tree_product() {
+    use copernicus_viewer::display::parse_product_footprint;
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = cog_fixture::build_cog_tree_product(dir.path());
+    let product = open_product(path.to_str().unwrap()).expect("open cog tree");
+    let root = &product.tree().root;
+
+    let ZarrNodeKind::Group { attributes } = &root.kind else {
+        panic!("root is a group");
+    };
+    let footprint = parse_product_footprint(attributes).expect("footprint from attrs.json");
+    assert_eq!(footprint.bbox, [14.9998, -24.5018, 16.0835, -23.5063]);
+    assert_eq!(
+        footprint.product_id.as_deref(),
+        Some(cog_fixture::PRODUCT_NAME)
+    );
+
+    let mut plotted = Vec::new();
+    root.visit_nodes(&mut |node| {
+        if !node.is_array() {
+            return;
+        }
+        let request = PlotRequest::new(&node.path);
+        let loaded = load_plot_data(&product, root, &node.kind, &request, None)
+            .unwrap_or_else(|e| panic!("plot {}: {e:#}", node.path));
+        let georef = loaded.georef.expect("georef");
+        let expected_crs = if node.path.ends_with("detector_footprint_mask_swir_2") {
+            "EPSG:32644"
+        } else {
+            "EPSG:32733"
+        };
+        assert_eq!(georef.crs.as_deref(), Some(expected_crs), "{}", node.path);
+        assert_eq!(georef.x_unit.as_deref(), Some("m"), "{}", node.path);
+        assert!(georef.x_coords.is_some() && georef.y_coords.is_some());
+
+        match &loaded.plot {
+            PlotData::Heatmap { .. } => {}
+            PlotData::Message(msg)
+                if node.path == "/measurements/water_surface_temperature"
+                    && msg.contains("no finite values") => {}
+            other => panic!("{}: unexpected plot {other:?}", node.path),
+        }
+        plotted.push(node.path.clone());
+    });
+    plotted.sort();
+    assert_eq!(plotted, cog_fixture::fixture_array_paths());
+
+    // LST: exact CF decoding and nodata masking at full resolution.
+    let lst = root
+        .find_by_path("/measurements/land_surface_temperature")
+        .unwrap();
+    let loaded = load_plot_data(
+        &product,
+        root,
+        &lst.kind,
+        &PlotRequest::new(&lst.path),
+        None,
+    )
+    .unwrap();
+    let decode = |r: u32, c: u32| {
+        f64::from(cog_fixture::value_u16(r, c)) * cog_fixture::LST_SCALE + cog_fixture::LST_OFFSET
+    };
+    assert_eq!(loaded.stats.nan_count, cog_fixture::LST_NODATA_PIXELS.len());
+    let (min, max) = (loaded.stats.min.unwrap(), loaded.stats.max.unwrap());
+    assert!((min - decode(0, 2)).abs() < 1e-9, "min {min}");
+    assert!((max - decode(35, 38)).abs() < 1e-9, "max {max}");
+    let georef = loaded.georef.unwrap();
+    assert_eq!(
+        georef.x_coords.as_ref().unwrap()[0],
+        cog_fixture::X0 + cog_fixture::PIXEL_SIZE / 2.0
+    );
+
+    // Geometry raster: LZW tiles with planar configuration 2 decode to the exact pattern.
+    let values = product
+        .read_array_subset_f64("/conditions/geometry/solar_zenith_angle", &[0..36, 0..40])
+        .unwrap();
+    for r in 0..36u32 {
+        for c in 0..40u32 {
+            assert_eq!(
+                values[[r as usize, c as usize]],
+                f64::from(cog_fixture::value_u16(r, c))
+            );
+        }
+    }
+}

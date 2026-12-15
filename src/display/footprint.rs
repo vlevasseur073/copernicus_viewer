@@ -66,7 +66,28 @@ pub fn parse_product_footprint(attrs: &Map<String, Value>) -> Option<ProductFoot
         }
     }
 
-    None
+    footprint_from_global_footprint(attrs)
+}
+
+/// Fallback for COG-tree products (`attrs.json`): `product_characteristics.global_footprint`
+/// is a `[[lon, lat], …]` ring.
+fn footprint_from_global_footprint(attrs: &Map<String, Value>) -> Option<ProductFootprint> {
+    let ring = attrs
+        .get("product_characteristics")?
+        .get("global_footprint")?
+        .as_array()?;
+    let polygon = parse_ring(ring)?;
+    let product_id = attrs
+        .get("identification")
+        .and_then(|id| id.get("dataset_name"))
+        .and_then(|v| v.as_str())
+        .map(str::to_string);
+    Some(ProductFootprint {
+        bbox: normalize_bbox(bbox_from_ring(&polygon)),
+        crs: Some("EPSG:4326".to_string()),
+        polygon: Some(polygon),
+        product_id,
+    })
 }
 
 fn stac_item_candidates<'a>(
@@ -390,5 +411,23 @@ mod tests {
         assert!(footprint.west() < -70.0);
         assert!(footprint.east() > -95.0);
         assert!(footprint.polygon.as_ref().is_some_and(|p| p.len() > 10));
+    }
+
+    #[test]
+    fn falls_back_to_attrs_json_global_footprint() {
+        let attrs: Map<String, Value> = serde_json::from_value(serde_json::json!({
+            "identification": {"dataset_name": "COGTREE_L2A_TEST"},
+            "product_characteristics": {
+                "global_footprint": [
+                    [14.9998, -24.5018], [16.0835, -24.5018],
+                    [16.0835, -23.5063], [14.9998, -23.5063], [14.9998, -24.5018]
+                ]
+            }
+        }))
+        .unwrap();
+        let footprint = parse_product_footprint(&attrs).expect("footprint");
+        assert_eq!(footprint.bbox, [14.9998, -24.5018, 16.0835, -23.5063]);
+        assert_eq!(footprint.product_id.as_deref(), Some("COGTREE_L2A_TEST"));
+        assert_eq!(footprint.polygon.as_ref().map(Vec::len), Some(5));
     }
 }

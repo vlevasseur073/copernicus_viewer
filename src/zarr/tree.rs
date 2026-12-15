@@ -108,6 +108,73 @@ pub fn build_tree(nodes: &[(NodePath, NodeMetadata)]) -> ZarrTree {
     ZarrTree { root }
 }
 
+/// Build a [`ZarrTree`] from array leaves keyed by absolute hierarchy path.
+///
+/// Intermediate groups are created on demand (with empty attributes); children are
+/// sorted with groups before arrays. Used by non-Zarr backends (SAFE, COG).
+pub fn tree_from_arrays(
+    root_attributes: Map<String, Value>,
+    arrays: impl IntoIterator<Item = (String, ZarrNodeKind)>,
+) -> ZarrTree {
+    let mut root = ZarrTreeNode {
+        name: "/".to_string(),
+        path: "/".to_string(),
+        kind: ZarrNodeKind::Group {
+            attributes: root_attributes,
+        },
+        children: Vec::new(),
+    };
+
+    for (path, kind) in arrays {
+        let segments: Vec<&str> = path
+            .trim_start_matches('/')
+            .split('/')
+            .filter(|s| !s.is_empty())
+            .collect();
+        insert_kind(&mut root, &segments, kind);
+    }
+
+    sort_children(&mut root);
+    ZarrTree { root }
+}
+
+fn insert_kind(parent: &mut ZarrTreeNode, segments: &[&str], kind: ZarrNodeKind) {
+    let Some((head, rest)) = segments.split_first() else {
+        return;
+    };
+    let path = join_path(&parent.path, head);
+
+    if rest.is_empty() {
+        parent.children.push(ZarrTreeNode {
+            name: (*head).to_string(),
+            path,
+            kind,
+            children: Vec::new(),
+        });
+        return;
+    }
+
+    let index = match parent
+        .children
+        .iter()
+        .position(|c| c.name == *head && c.is_group())
+    {
+        Some(index) => index,
+        None => {
+            parent.children.push(ZarrTreeNode {
+                name: (*head).to_string(),
+                path,
+                kind: ZarrNodeKind::Group {
+                    attributes: Map::new(),
+                },
+                children: Vec::new(),
+            });
+            parent.children.len() - 1
+        }
+    };
+    insert_kind(&mut parent.children[index], rest, kind);
+}
+
 /// Attach root-group attributes from opened zarr metadata to the tree root.
 pub fn apply_root_metadata(tree: &mut ZarrTree, meta: &GroupMetadata) {
     tree.root.kind = group_kind(meta);

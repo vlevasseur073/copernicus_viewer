@@ -26,13 +26,15 @@ name = "copernicus_viewer"
 path = "src/main.rs"
 
 [features]
-default = ["dialog-portal", "safe"]
+default = ["dialog-portal", "safe", "cog"]
 dialog-portal = ["rfd/xdg-portal", "rfd/async-std"]
 dialog-gtk = ["rfd/gtk3"]
 # Sentinel-3 SAFE (.SEN3) support via NetCDF (requires libnetcdf at build time, or netcdf-static).
 safe = ["dep:netcdf"]
 # Bundle libnetcdf/HDF5/zlib into the binary (cmake required at build time; no runtime install).
 netcdf-static = ["netcdf/static"]
+# Directory-tree products made of GeoTIFF / COG files plus a root attrs.json.
+cog = ["dep:tiff", "dep:weezl"]
 
 [dependencies]
 anyhow = "1"
@@ -59,5 +61,12 @@ zarrs_zip = "0.5"
 zip = "2.2"
 netcdf = { version = "0.12", features = ["ndarray"], optional = true }
 quick-xml = "0.37"
+tiff = { version = "0.11", default-features = false, features = ["deflate", "lzw", "zstd"], optional = true }
+# Raw decoding of LZW tiles the tiff crate rejects (cog feature).
+weezl = { version = "0.1", optional = true }
 
 [dev-dependencies]
+# GeoTIFF fixture writer (src/cog/fixture.rs).
+flate2 = "1"
+zstd = "0.13"
+weezl = "0.1"

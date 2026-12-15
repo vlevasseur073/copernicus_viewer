@@ -5,7 +5,7 @@ use anyhow::{Context, Result, bail};
 use serde::Deserialize;
 use serde_json::{Map, Value};
 
-use crate::zarr::tree::{ZarrNodeKind, ZarrTree, ZarrTreeNode};
+use crate::zarr::tree::{ZarrNodeKind, ZarrTree, tree_from_arrays};
 
 /// NetCDF variable backing a hierarchy array leaf.
 #[derive(Clone, Debug)]
@@ -151,25 +151,13 @@ pub fn build_tree(
     let mut paths: Vec<String> = mapping.arrays.keys().cloned().collect();
     paths.sort();
 
-    let mut root = ZarrTreeNode {
-        name: "/".to_string(),
-        path: "/".to_string(),
-        kind: ZarrNodeKind::Group {
-            attributes: root_attributes,
-        },
-        children: Vec::new(),
-    };
-
-    for tree_path in paths {
+    let leaves = paths.into_iter().filter_map(|tree_path| {
         let source = mapping.arrays.get(&tree_path).expect("path in keys");
-        let Ok(meta) = probe(source) else {
-            continue;
-        };
-        insert_array_leaf(&mut root, &tree_path, meta);
-    }
+        let meta = probe(source).ok()?;
+        Some((tree_path, meta.into_kind()))
+    });
 
-    sort_children(&mut root);
-    Ok(ZarrTree { root })
+    Ok(tree_from_arrays(root_attributes, leaves))
 }
 
 /// Metadata probed from a NetCDF variable (no data read).
@@ -183,110 +171,16 @@ pub struct ArrayMeta {
     pub fill_value: Option<Value>,
 }
 
-fn insert_array_leaf(root: &mut ZarrTreeNode, tree_path: &str, meta: ArrayMeta) {
-    let segments: Vec<&str> = tree_path.trim_start_matches('/').split('/').collect();
-    if segments.is_empty() {
-        return;
-    }
-
-    if segments.len() == 1 {
-        let name = segments[0].to_string();
-        root.children.push(leaf_node(&name, tree_path, meta));
-        return;
-    }
-
-    let head = segments[0];
-    let child_path = join_path(&root.path, head);
-    let child = root
-        .children
-        .iter_mut()
-        .find(|c| c.name == head && c.is_group());
-
-    if let Some(child) = child {
-        insert_array_leaf_inner(child, &child_path, &segments[1..], tree_path, meta);
-    } else {
-        let mut group = ZarrTreeNode {
-            name: head.to_string(),
-            path: child_path.clone(),
-            kind: ZarrNodeKind::Group {
-                attributes: Map::new(),
-            },
-            children: Vec::new(),
-        };
-        insert_array_leaf_inner(&mut group, &child_path, &segments[1..], tree_path, meta);
-        root.children.push(group);
-    }
-}
-
-fn insert_array_leaf_inner(
-    group: &mut ZarrTreeNode,
-    parent_path: &str,
-    segments: &[&str],
-    full_path: &str,
-    meta: ArrayMeta,
-) {
-    if segments.len() == 1 {
-        let name = segments[0].to_string();
-        group.children.push(leaf_node(&name, full_path, meta));
-        return;
-    }
-
-    let head = segments[0];
-    let child_path = join_path(parent_path, head);
-    let child = group
-        .children
-        .iter_mut()
-        .find(|c| c.name == head && c.is_group());
-
-    if let Some(child) = child {
-        insert_array_leaf_inner(child, &child_path, &segments[1..], full_path, meta);
-    } else {
-        let mut new_group = ZarrTreeNode {
-            name: head.to_string(),
-            path: child_path.clone(),
-            kind: ZarrNodeKind::Group {
-                attributes: Map::new(),
-            },
-            children: Vec::new(),
-        };
-        insert_array_leaf_inner(&mut new_group, &child_path, &segments[1..], full_path, meta);
-        group.children.push(new_group);
-    }
-}
-
-fn leaf_node(name: &str, path: &str, meta: ArrayMeta) -> ZarrTreeNode {
-    ZarrTreeNode {
-        name: name.to_string(),
-        path: path.to_string(),
-        kind: ZarrNodeKind::Array {
-            shape: meta.shape,
-            chunks: meta.chunks,
-            dtype: meta.dtype,
-            dimension_names: meta.dimension_names,
-            attributes: meta.attributes,
-            fill_value: meta.fill_value,
-        },
-        children: Vec::new(),
-    }
-}
-
-fn join_path(parent: &str, name: &str) -> String {
-    if parent == "/" {
-        format!("/{name}")
-    } else {
-        format!("{parent}/{name}")
-    }
-}
-
-fn sort_children(node: &mut ZarrTreeNode) {
-    node.children
-        .sort_by(|a, b| match (a.is_group(), b.is_group()) {
-            (true, false) => std::cmp::Ordering::Less,
-            (false, true) => std::cmp::Ordering::Greater,
-            _ => a.name.cmp(&b.name),
-        });
-    for child in &mut node.children {
-        sort_children(child);
+impl ArrayMeta {
+    fn into_kind(self) -> ZarrNodeKind {
+        ZarrNodeKind::Array {
+            shape: self.shape,
+            chunks: self.chunks,
+            dtype: self.dtype,
+            dimension_names: self.dimension_names,
+            attributes: self.attributes,
+            fill_value: self.fill_value,
+        }
     }
 }
 
